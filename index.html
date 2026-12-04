@@ -501,6 +501,7 @@ button.fin-nm:hover,.link.tl:hover{text-decoration:underline;text-underline-offs
 .fchip.st-suspendida{background:transparent;border-style:dashed;opacity:.65}
 .fchip.st-suspendida b{text-decoration:line-through}
 .fchip.st-suspendida.sel{opacity:1;background:var(--court);border-style:solid}
+.half-h{font:700 22px/1.15 var(--f-display);margin:26px 0 8px;padding-top:14px;border-top:2px solid var(--line);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -521,17 +522,23 @@ var FMT = {
      de A juega contra la libre de B (cuenta en la tabla de cada grupo). Ronda 5: final por puestos, 1° A vs 1° B … 5° A vs 5° B. */
   10: { np: 10, gs: 5, gr: 4, kind: 'pos', groups: ['A', 'B'], courts: 5, copas: [], tie: 'gf',
     rr: [[0, [1, 4], [2, 3]], [3, [0, 1], [2, 4]], [1, [0, 2], [3, 4]], [4, [0, 3], [1, 2]]],
-    rc: [[1, 2, 3, 4, 5], [3, 4, 5, 1, 2], [5, 1, 2, 3, 4], [2, 3, 4, 5, 1]] }
+    rc: [[1, 2, 3, 4, 5], [3, 4, 5, 1, 2], [5, 1, 2, 3, 4], [2, 3, 4, 5, 1]] },
+  /* Open Extra Extendido: 24 parejas en 12 canchas. Grupo A (zonas A1–A3, canchas 1–6) y Grupo B (zonas B1–B3, canchas 7–12)
+     juegan cada uno una jornada Open de 12 parejas (rondas 1–5). Ronda 6, gran final: 1° A vs 1° B … 12° A vs 12° B. */
+  24: { np: 24, kind: 'ext', half: 12, halves: ['A', 'B'], groups: ['A1', 'A2', 'A3', 'B1', 'B2', 'B3'], gs: 4, courts: 12, copas: [], gr: 3, rounds: 6 }
 };
 var COPA_NAME = { ORO: 'ORO', PLATA: 'PLATA', CARTON: 'CARTÓN', CACA: 'CACA' };
 
 function fmtOf(f) { return FMT[f && f.np] || FMT[12]; }
-function defNp(f) { return f.cat === 'Master Special 2.0' ? 10 : f.cat === 'Open Special 2.0' ? 8 : f.cat === 'Open Special' ? 16 : 12; }
+function defNp(f) { return f.cat === 'Open Extra Extendido' ? 24 : f.cat === 'Master Special 2.0' ? 10 : f.cat === 'Open Special 2.0' ? 8 : f.cat === 'Open Special' ? 16 : 12; }
 function num(v) { return (v === '' || v == null || isNaN(v)) ? null : Number(v); }
 function inc(o, k) { o[k] = (o[k] || 0) + 1; }
 function signed(v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v); }
 function gsOf(f) { return fmtOf(f).gs || 4; }
-function slotName(pi, f) { var gs = f ? gsOf(f) : 4; return 'ABCD'.charAt(Math.floor(pi / gs)) + (pi % gs + 1); }
+function slotName(pi, f) {
+  var F = f ? fmtOf(f) : null, gs = F ? (F.gs || 4) : 4, g = F && F.kind === 'ext' ? F.groups[Math.floor(pi / gs)] : 'ABCD'.charAt(Math.floor(pi / gs));
+  return g + (g.length > 1 ? '-' : '') + (pi % gs + 1);
+}
 
 /* Tómbola: f.pairs is the registration list; f.tomb[i] is the number drawn by pair i.
    Number n goes to slot n-1: 1-4 Grupo A, 5-8 B, 9-12 C, 13-16 D. */
@@ -569,6 +576,7 @@ function decide(s) {
 function compute(f) {
   var F = fmtOf(f), sc = f.sc || {}, G = F.groups;
   if (F.kind === 'pos') return computePos(f, F);
+  if (F.kind === 'ext') return computeExt(f, F);
   var out = { F: F, gm: [], tables: {}, notes: {}, done: 0, gTotal: G.length * 6, tiers: null, assign: {}, seeds: null, origin: {}, po: [], poDone: 0, poTotal: F.copas.length * 4, places: new Array(F.np).fill(null), f60: {}, c60: {}, net: {}, complete: false };
   G.forEach(function (g, gi) {
     GM.forEach(function (m, k) {
@@ -655,6 +663,60 @@ function compute(f) {
     if (a === 6 && b === 0) { inc(out.f60, m.pa); inc(out.c60, m.pb); }
     if (b === 6 && a === 0) { inc(out.f60, m.pb); inc(out.c60, m.pa); }
   });
+  for (var p = 0; p < F.np; p++) out.net[p] = (out.f60[p] || 0) - (out.c60[p] || 0);
+  out.complete = out.poDone === out.poTotal;
+  return out;
+}
+
+/* Open Extra Extendido: cada mitad se calcula como una jornada de 12 parejas y después se juega la gran final por puestos.
+   Los partidos de cada mitad se guardan con el prefijo de su grupo (A-A1, B-ORO-S1…); los de la gran final como P1…P12. */
+function computeExt(f, F) {
+  var sc = f.sc || {}, n = F.half, cpH = FMT[n].courts;
+  var out = { F: F, gm: [], tables: {}, notes: {}, halves: [], done: 0, gTotal: 0, tiers: null, assign: {}, seeds: null, origin: {}, po: [], poDone: 0, poTotal: 0, places: new Array(F.np).fill(null), f60: {}, c60: {}, net: {}, complete: false };
+  F.halves.forEach(function (H, h) {
+    var pre = H + '-', off = h * n, sub = {};
+    Object.keys(sc).forEach(function (k) {
+      if (k.indexOf(pre) !== 0) return;
+      var s = sc[k];
+      sub[k.slice(pre.length)] = s && s.pa != null && s.pb != null ? Object.assign({}, s, { pa: s.pa - off, pb: s.pb - off }) : s;
+    });
+    var L = compute({ np: n, sc: sub }), Fi = L.F, gname = {};
+    Fi.groups.forEach(function (g, gi) { gname[g] = H + (gi + 1); });
+    var P = function (pi) { return pi == null ? null : pi + off; };
+    var mapS = function (s) { return s && s.pa != null && s.pb != null ? Object.assign({}, s, { pa: s.pa + off, pb: s.pb + off }) : s; };
+    var mapM = function (m) { return Object.assign({}, m, { id: pre + m.id, half: H, g: m.g ? gname[m.g] : m.g, court: m.court + h * cpH, pa: P(m.pa), pb: P(m.pb), s: mapS(m.s) }); };
+    var mapR = function (r) { return Object.assign({}, r, { pi: r.pi + off, g: gname[r.g] || r.g }); };
+    var hv = { H: H, F: Object.assign({}, Fi, { groups: Fi.groups.map(function (g) { return gname[g]; }), half: H }), gm: L.gm.map(mapM), po: L.po.map(mapM), tables: {}, notes: {},
+      tiers: L.tiers.map(function (t) { return t.map(mapR); }), assign: {}, seeds: null, origin: {}, places: L.places.map(P), done: L.done, gTotal: L.gTotal, poDone: L.poDone, poTotal: L.poTotal, complete: L.complete };
+    Fi.groups.forEach(function (g) { hv.tables[gname[g]] = L.tables[g].map(mapR); hv.notes[gname[g]] = L.notes[g]; out.tables[gname[g]] = hv.tables[gname[g]]; out.notes[gname[g]] = L.notes[g]; });
+    Object.keys(L.assign).forEach(function (pi) { hv.assign[+pi + off] = Object.assign({}, L.assign[pi], { g: gname[L.assign[pi].g] || L.assign[pi].g }); });
+    if (L.seeds) { hv.seeds = {}; Object.keys(L.seeds).forEach(function (C) { hv.seeds[C] = L.seeds[C].map(P); }); hv.origin = hv.assign; }
+    Object.keys(L.f60).forEach(function (pi) { out.f60[+pi + off] = L.f60[pi]; });
+    Object.keys(L.c60).forEach(function (pi) { out.c60[+pi + off] = L.c60[pi]; });
+    Object.keys(hv.assign).forEach(function (pi) { out.assign[pi] = Object.assign({}, hv.assign[pi], { overall: 2 * (hv.assign[pi].overall - 1) + 1 + h, half: H }); });
+    out.gm = out.gm.concat(hv.gm); out.po = out.po.concat(hv.po);
+    out.done += L.done; out.gTotal += L.gTotal; out.poDone += L.poDone; out.poTotal += L.poTotal;
+    out.halves.push(hv);
+  });
+  var A = out.halves[0], B = out.halves[1], both = A.complete && B.complete;
+  if (A.seeds && B.seeds) { out.seeds = {}; out.origin = out.assign; }
+  for (var k = 0; k < n; k++) {
+    var pa = both ? A.places[k] : null, pb = both ? B.places[k] : null;
+    var id = 'P' + (k + 1), s = sc[id], ready = pa != null && pb != null;
+    var ok = !!(ready && s && s.pa === pa && s.pb === pb);
+    var stale = !!(ready && s && !ok && (num(s.a) != null || num(s.b) != null));
+    var m = { id: id, stage: 'P', gran: true, ci: k, r: F.rounds, label: (k + 1) + '° A vs ' + (k + 1) + '° B · Puestos ' + (2 * k + 1) + '° y ' + (2 * k + 2) + '°', court: k + 1, pa: pa, pb: pb,
+      la: (k + 1) + '° Grupo A', lb: (k + 1) + '° Grupo B', s: ok ? s : null, stale: stale, w: ok ? decide(s) : null, ready: ready };
+    out.poTotal++;
+    if (m.w) {
+      out.poDone++;
+      out.places[2 * k] = m.w === 'a' ? pa : pb; out.places[2 * k + 1] = m.w === 'a' ? pb : pa;
+      var a = num(m.s.a), b = num(m.s.b);
+      if (a === 6 && b === 0) { inc(out.f60, pa); inc(out.c60, pb); }
+      if (b === 6 && a === 0) { inc(out.f60, pb); inc(out.c60, pa); }
+    }
+    out.po.push(m);
+  }
   for (var p = 0; p < F.np; p++) out.net[p] = (out.f60[p] || 0) - (out.c60[p] || 0);
   out.complete = out.poDone === out.poTotal;
   return out;
@@ -882,6 +944,9 @@ function normalize(d) {
   /* Master Special 2.0: 10 parejas en 5 canchas, con la tabla Master del 1° al 10° */
   if (Array.isArray(d.cats) && d.cats.indexOf('Master Special 2.0') < 0) d.cats.push('Master Special 2.0');
   if (d.tables && !d.tables['Master Special 2.0']) d.tables['Master Special 2.0'] = [320, 280, 250, 230, 210, 190, 170, 140, 100, 80];
+  /* Open Extra Extendido: 24 parejas en 12 canchas. La tabla parte en 0 hasta que el organizador la completa en Ajustes. */
+  if (Array.isArray(d.cats) && d.cats.indexOf('Open Extra Extendido') < 0) d.cats.push('Open Extra Extendido');
+  if (d.tables && !d.tables['Open Extra Extendido']) d.tables['Open Extra Extendido'] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   (d.fechas || []).forEach(function (f) {
     if (f.mode === 'vivo' && f.live) {   /* older Ranking live mode: pairs were already in group order */
       f.mode = 'torneo'; f.np = 12; f.pairs = f.live.pairs || []; f.tomb = f.pairs.map(function (_, i) { return i + 1; });
@@ -1508,19 +1573,32 @@ function pointsPreview(cat, np) {
 }
 function tableWarn(cat, np) {
   var t = work.tables[cat] || [];
+  if (t.length && !t.slice(0, np).some(function (v) { return Number(v) > 0; })) return '<p class="note warn">La tabla ' + esc(cat) + ' todavía no tiene puntos. Complétala en Ajustes → Tablas de puntos antes de cerrar la fecha.</p>';
   return np > t.length ? '<p class="note warn">La tabla ' + esc(cat) + ' tiene puntos hasta el ' + t.length + '° puesto: del ' + (t.length + 1) + '° al ' + np + '° suman 0. Para 16 parejas usa Open Special.</p>' : '';
 }
 function grOf(F) { return (F && F.gr) || 3; }
+function roundsOf(F) { return (F && F.rounds) || 5; }
+function anySeeds(lc) { return !!(lc.seeds || (lc.halves && lc.halves.some(function (h) { return h.seeds; }))); }
+function zoneLabel(F, G) { return (F && F.kind === 'ext' ? 'Zona ' : 'Grupo ') + G; }
 function roundMatches(lc, r) { return (r <= grOf(lc.F) ? lc.gm : lc.po).filter(function (m) { return m.r === r; }).sort(function (a, b) { return a.court - b.court; }); }
-function curRound(lc) { for (var r = 1; r <= 5; r++) { if (roundMatches(lc, r).some(function (m) { return !m.w; })) return r; } return 5; }
-function roundOf(f, lc) { var r = ui.rd[f.n]; return r >= 1 && r <= 5 ? r : curRound(lc); }
-function tagOf(m) { return m.stage === 'G' ? (m.x ? 'Cruce de grupos' : 'Grupo ' + m.g) : m.stage === 'P' ? 'Final · ' + m.label.split(' · ')[0] : COPA_NAME[m.c] + ' · ' + m.label.split(' · ')[0]; }
-function roundName(r, F) { return r <= grOf(F) ? 'Fase de grupos' : F && F.kind === 'pos' ? 'Final por puestos' : r === 4 ? 'Semifinales de copa' : 'Finales y 3er puesto'; }
+function curRound(lc) { var R = roundsOf(lc.F); for (var r = 1; r <= R; r++) { if (roundMatches(lc, r).some(function (m) { return !m.w; })) return r; } return R; }
+function roundOf(f, lc) { var r = ui.rd[f.n]; return r >= 1 && r <= roundsOf(lc.F) ? r : curRound(lc); }
+function tagOf(m) {
+  if (m.stage === 'G') return m.x ? 'Cruce de grupos' : (m.half ? 'Zona ' : 'Grupo ') + m.g;
+  if (m.stage === 'P') return (m.gran ? 'Gran final · ' : 'Final · ') + m.label.split(' · ')[0];
+  return (m.half ? 'Grupo ' + m.half + ' · ' : '') + COPA_NAME[m.c] + ' · ' + m.label.split(' · ')[0];
+}
+function roundName(r, F) {
+  if (r <= grOf(F)) return 'Fase de grupos';
+  if (F && F.kind === 'pos') return 'Final por puestos';
+  if (F && F.kind === 'ext') return r === 4 ? 'Cuartos de final (semis de copa)' : r === 5 ? 'Semifinales (finales de copa)' : 'Gran final';
+  return r === 4 ? 'Semifinales de copa' : 'Finales y 3er puesto';
+}
 function stageOf(f, lc) {
   var N = lc.F.np, pdn = pairsDone(f);
   if (f.status === 'cerrada') return 'cerrada';
   if (!isReady(f)) return pdn < N ? 'registro (' + pdn + '/' + N + ' parejas)' : 'falta la tómbola';
-  if (!lc.complete) return 'ronda ' + curRound(lc) + ' de 5';
+  if (!lc.complete) return 'ronda ' + curRound(lc) + ' de ' + roundsOf(lc.F);
   return 'lista para cerrar';
 }
 function emptyPairs(n) { return range(1, n).map(function () { return ['', '']; }); }
@@ -1661,9 +1739,11 @@ function vPending(f) {
   if (!canEdit) return empty('Esta fecha aún no se juega', 'Está programada para el ' + fLong(f.date) + '.');
   var np = ui.pnp[f.n] || defNp(f), F = FMT[np];
   return '<div class="card pad"><div class="grid2"><label class="fld"><span>Categoría</span>' + catSelect(f) + '</label>' +
-    '<label class="fld"><span>Formato</span><select id="pnp-' + f.n + '" data-f="pnp" data-n="' + f.n + '" data-v="' + np + '"><option value="8">8 parejas · 2 grupos · 4 canchas</option><option value="10">10 parejas · 2 grupos de 5 · 5 canchas</option><option value="12">12 parejas · 3 grupos · 6 canchas</option><option value="16">16 parejas · 4 grupos · 8 canchas</option></select></label></div>' +
+    '<label class="fld"><span>Formato</span><select id="pnp-' + f.n + '" data-f="pnp" data-n="' + f.n + '" data-v="' + np + '"><option value="8">8 parejas · 2 grupos · 4 canchas</option><option value="10">10 parejas · 2 grupos de 5 · 5 canchas</option><option value="12">12 parejas · 3 grupos · 6 canchas</option><option value="16">16 parejas · 4 grupos · 8 canchas</option><option value="24">24 parejas · 2 grupos de 12 · 12 canchas</option></select></label></div>' +
     '<p class="muted small">Puntos por jugador (' + esc(f.cat) + '): ' + esc(pointsPreview(f.cat, np)) + '</p>' + tableWarn(f.cat, np) +
-    '<p class="muted small">' + (F.kind === 'pos'
+    '<p class="muted small">' + (F.kind === 'ext'
+      ? '24 parejas en 2 grupos de 12: el Grupo A (zonas A1, A2 y A3) en las canchas 1 a 6 y el Grupo B (zonas B1, B2 y B3) en las 7 a 12. Cada grupo juega una jornada Open: 3 rondas de zonas, cuartos de final (semis de copa) y semifinales (finales y 3er puesto de copa), que dejan un ranking del 1° al 12°. Ronda 6, gran final en las 12 canchas: 1° A vs 1° B … 12° A vs 12° B, del 1° al 24°. 6 rondas desde las ' + esc(work.settings.start) + '.'
+      : F.kind === 'pos'
       ? '2 grupos de 5 parejas. 4 rondas de grupo sin parejas libres: en cada ronda, la pareja libre de un grupo juega contra la libre del otro. Ronda 5, final por puestos en las 5 canchas: 1° A vs 1° B, 2° A vs 2° B … 5° A vs 5° B. Desde las ' + esc(work.settings.start) + '.'
       : F.groups.length + ' grupos de 4 parejas, 3 partidos de grupo por pareja y copas ' + F.copas.map(function (c) { return COPA_NAME[c]; }).join(', ').replace(/, ([^,]+)$/, ' y $1') + ' con semis, final y 3er puesto: 5 rondas desde las ' + esc(work.settings.start) + '.') + '</p>' +
     '<div class="btns"><button class="btn primary" data-act="f-torneo">Armar torneo</button><button class="btn" data-act="f-manual">Cargar puestos directamente</button></div>' +
@@ -1705,7 +1785,7 @@ function vTorneo(f) {
       '<label class="fld inline"><span>Categoría</span>' + catSelect(f) + '</label>' +
       '<label class="fld inline"><span>Inicio</span><input id="ts-' + f.n + '" type="time" data-f="fstart" value="' + esc(f.start) + '"></label>' +
       '<label class="fld inline"><span>Min. por ronda</span><input id="tl-' + f.n + '" class="ni sm" type="number" inputmode="numeric" min="5" data-f="fslot" value="' + esc(f.slot) + '"></label>' +
-      (hasSc ? '' : '<label class="fld inline"><span>Formato</span><select id="tf-' + f.n + '" data-f="fnp" data-v="' + f.np + '"><option value="8">8 parejas</option><option value="10">10 parejas</option><option value="12">12 parejas</option><option value="16">16 parejas</option></select></label>') +
+      (hasSc ? '' : '<label class="fld inline"><span>Formato</span><select id="tf-' + f.n + '" data-f="fnp" data-v="' + f.np + '"><option value="8">8 parejas</option><option value="10">10 parejas</option><option value="12">12 parejas</option><option value="16">16 parejas</option><option value="24">24 parejas</option></select></label>') +
       '</div>' + (f.results ? '' : '<div class="btns">' + confirmBtn('reset-' + f.n, 'Descartar fecha', 'f-reset', 'Se borran las parejas, la tómbola y los resultados, y la fecha queda pendiente.', 'danger sm', 'Sí, descartar') + suspBtn(f, 'danger sm') + '</div>') + '</div>';
     h += tableWarn(f.cat, F.np);
   }
@@ -1744,7 +1824,7 @@ function stRegistro(f, lc, edit) {
     if (hasSc) h += confirmBtn('retomb-' + f.n, 'Rehacer tómbola', 'tomb-redo', 'Ya hay resultados cargados. Rehacer la tómbola borra los números y todos los resultados de la fecha.', 'danger', 'Sí, rehacer y borrar');
     else h += '<button class="btn primary" data-act="tomb-draw">' + (S.count ? 'Volver a sortear la tómbola' : 'Sortear tómbola') + '</button>' + (S.count ? '<button class="btn" data-act="tomb-clear">Borrar números</button>' : '');
     h += quickAdd() + '</div>';
-    h += '<p class="muted small">' + (INSC ? 'La tómbola se hace en vivo el día de la fecha: toca “Sortear tómbola” o elige el número que sacó cada pareja. ' : 'Registra las ' + N + ' parejas y toca “Sortear tómbola”, o elige el número que sacó cada pareja si la tómbola se hizo en el club. ') + F.groups.map(function (G, gi) { var gs = F.gs || 4; return 'Del ' + (gi * gs + 1) + ' al ' + (gi * gs + gs) + ': Grupo ' + G; }).join(' · ') + '.</p>';
+    h += '<p class="muted small">' + (INSC ? 'La tómbola se hace en vivo el día de la fecha: toca “Sortear tómbola” o elige el número que sacó cada pareja. ' : 'Registra las ' + N + ' parejas y toca “Sortear tómbola”, o elige el número que sacó cada pareja si la tómbola se hizo en el club. ') + F.groups.map(function (G, gi) { var gs = F.gs || 4; return 'Del ' + (gi * gs + 1) + ' al ' + (gi * gs + gs) + ': ' + zoneLabel(F, G); }).join(' · ') + '.</p>';
   }
   h += '<ol class="reg">' + f.pairs.map(function (p, i) {
     var n = Number(f.tomb[i]), has = n >= 1 && n <= N, slot = has ? slotName(n - 1, f) : '';
@@ -1767,9 +1847,9 @@ function stGrupos(f, lc) {
   var F = lc.F;
   return '<div class="' + (F.np === 16 ? 'groups4' : 'groups3') + '">' + F.groups.map(function (G, gi) {
     var ms = lc.gm.filter(function (m) { return m.g === G; }).sort(function (a, b) { return a.r - b.r || a.court - b.court; });
-    return '<div class="card pad" data-k="gr-' + G + '"><h3 class="gh">Grupo ' + G + '</h3><ol class="grp-p">' + range(0, (F.gs || 4) - 1).map(function (si) {
+    return '<div class="card pad" data-k="gr-' + G + '"><h3 class="gh">' + zoneLabel(F, G) + '</h3><ol class="grp-p">' + range(0, (F.gs || 4) - 1).map(function (si) {
       var pi = gi * (F.gs || 4) + si;
-      return '<li><b class="slot n">' + G + (si + 1) + '</b><span class="grp-n">' + pairLines(f, pi) + '</span><span class="muted small n">N° ' + (pi + 1) + '</span></li>';
+      return '<li><b class="slot n">' + slotName(pi, f) + '</b><span class="grp-n">' + pairLines(f, pi) + '</span><span class="muted small n">N° ' + (pi + 1) + '</span></li>';
     }).join('') + '</ol><h4 class="lab">Partidos</h4><ul class="fx">' + ms.map(function (m) {
       return '<li><span class="fx-m n">R' + m.r + ' · ' + rStart(f, m.r) + ' · Cancha ' + m.court + '</span><span class="fx-v n"><b>' + slotName(m.pa, f) + '</b> vs <b>' + slotName(m.pb, f) + '</b></span><span class="fx-s n">' + (m.w ? score(m.s.a, m.s.b) : '–') + '</span></li>';
     }).join('') + '</ul></div>';
@@ -1777,12 +1857,13 @@ function stGrupos(f, lc) {
       return '<li><span class="fx-m n">R' + m.r + ' · ' + rStart(f, m.r) + ' · Cancha ' + m.court + '</span><span class="fx-v n"><b>' + slotName(m.pa, f) + '</b> vs <b>' + slotName(m.pb, f) + '</b></span><span class="fx-s n">' + (m.w ? score(m.s.a, m.s.b) : '–') + '</span></li>';
     }).join('') + '</ul></div>' : '') + '</div>' + (F.kind === 'pos'
     ? '<p class="muted small">Cada pareja juega 4 partidos. En cada ronda juegan 2 partidos por grupo y la pareja que queda libre juega contra la libre del otro grupo; ese partido suma en la tabla de su grupo. Las canchas rotan en cada ronda.</p>'
-    : '<p class="muted small">Cada pareja juega 3 partidos de grupo: 1 vs 2 y 3 vs 4 en la ronda 1, 1 vs 3 y 2 vs 4 en la ronda 2, 1 vs 4 y 2 vs 3 en la ronda 3. Las canchas rotan para que cada grupo use 2 canchas por ronda.</p>');
+    : '<p class="muted small">Cada pareja juega 3 partidos de grupo: 1 vs 2 y 3 vs 4 en la ronda 1, 1 vs 3 y 2 vs 4 en la ronda 2, 1 vs 4 y 2 vs 3 en la ronda 3. Las canchas rotan para que cada grupo use 2 canchas por ronda.' +
+      (F.kind === 'ext' ? ' El Grupo A (zonas A1 a A3) juega en las canchas 1 a 6 y el Grupo B (zonas B1 a B3) en las 7 a 12.' : '') + '</p>');
 }
 
 /* 3 · Canchas */
 function roundSel(f, lc, r) {
-  return '<div class="seg rounds" role="tablist" aria-label="Rondas">' + [1, 2, 3, 4, 5].map(function (k) {
+  return '<div class="seg rounds" role="tablist" aria-label="Rondas">' + range(1, roundsOf(lc.F)).map(function (k) {
     var ms = roundMatches(lc, k), dn = ms.filter(function (m) { return m.w; }).length;
     return '<button class="seg-b' + (k === r ? ' on' : '') + '" role="tab" aria-selected="' + (k === r) + '" data-act="rd" data-v="' + k + '">Ronda ' + k + '<i class="n">' + rStart(f, k) + (ms.length && dn === ms.length ? ' ✓' : '') + '</i></button>';
   }).join('') + '</div>';
@@ -1797,10 +1878,10 @@ function courtCard(f, lc, m) {
   };
   return '<article class="court' + (ready ? '' : ' wait') + '" data-k="ct-' + m.id + (ready ? '' : '-w') + '"><header class="court-h"><b>Cancha ' + m.court + '</b><span>' + esc(tagOf(m)) + '</span></header>' +
     '<div class="pitch"><i class="lines" aria-hidden="true"></i><i class="net" aria-hidden="true"></i>' + side('a', m.pa, m.la) + side('b', m.pb, m.lb) + '</div>' +
-    (m.w ? '' : '<p class="court-f">' + (ready ? 'Por jugar' : 'Se define con ' + (m.stage === 'S' || m.stage === 'P' ? 'la fase de grupos' : 'las semifinales')) + '</p>') + '</article>';
+    (m.w ? '' : '<p class="court-f">' + (ready ? 'Por jugar' : 'Se define con ' + (m.gran ? 'las copas de los dos grupos' : m.stage === 'S' || m.stage === 'P' ? 'la fase de grupos' : 'las semifinales')) + '</p>') + '</article>';
 }
 function whereTable(f, lc, cur) {
-  var F = lc.F, rounds = lc.seeds ? [1, 2, 3, 4, 5] : range(1, grOf(F)), by = {};
+  var F = lc.F, rounds = anySeeds(lc) ? range(1, roundsOf(F)) : range(1, grOf(F)), by = {};
   lc.gm.concat(lc.po).forEach(function (m) {
     if (m.pa == null || m.pb == null) return;
     [[m.pa, m.pb], [m.pb, m.pa]].forEach(function (x) { (by[x[0]] = by[x[0]] || {})[m.r] = { c: m.court, o: x[1], m: m }; });
@@ -1817,24 +1898,25 @@ function whereTable(f, lc, cur) {
 function programCard(f, lc) {
   var F = lc.F;
   return '<h3 class="sec">Programa completo</h3><div class="card pad"><div class="scroll-x"><table class="prog n"><thead><tr><th>Ronda</th><th>Hora</th>' + range(1, F.courts).map(function (c) { return '<th>C' + c + '</th>'; }).join('') + '</tr></thead><tbody>' +
-    [1, 2, 3, 4, 5].map(function (r) {
+    range(1, roundsOf(F)).map(function (r) {
       var byC = {}; roundMatches(lc, r).forEach(function (m) { byC[m.court] = m; });
       return '<tr><th>' + r + '</th><td>' + rStart(f, r) + '</td>' + range(1, F.courts).map(function (c) {
         var m = byC[c];
         if (!m) return '<td></td>';
         if (m.stage === 'G') return '<td>' + slotName(m.pa, f) + '–' + slotName(m.pb, f) + '</td>';
-        return '<td>' + (m.ready ? slotName(m.pa, f) + '–' + slotName(m.pb, f) : '<span class="muted">' + (m.stage === 'P' ? (m.ci + 1) + '°A–' + (m.ci + 1) + '°B' : COPA_NAME[m.c] + ' ' + (m.stage === 'S' ? 'S' + m.id.slice(-1) : m.stage === 'F' ? 'F' : '3°')) + '</span>') + '</td>';
+        return '<td>' + (m.ready ? slotName(m.pa, f) + '–' + slotName(m.pb, f) : '<span class="muted">' + (m.stage === 'P' ? (m.ci + 1) + '°A–' + (m.ci + 1) + '°B' : (m.half ? m.half + ' ' : '') + COPA_NAME[m.c] + ' ' + (m.stage === 'S' ? 'S' + m.id.slice(-1) : m.stage === 'F' ? 'F' : '3°')) + '</span>') + '</td>';
       }).join('') + '</tr>';
     }).join('') +
-    '</tbody></table></div><p class="muted small">Termina a las ' + hm(f.start, 5 * slotOf(f)) + '. Partidos a 1 set de ' + slotOf(f) + ' minutos; si empatan en games, tie-break a 5 sin diferencia.</p><div class="toolbar"><button class="btn" data-act="copy-prog">Copiar programa para WhatsApp</button></div></div>';
+    '</tbody></table></div><p class="muted small">Termina a las ' + hm(f.start, roundsOf(F) * slotOf(f)) + '. Partidos a 1 set de ' + slotOf(f) + ' minutos; si empatan en games, tie-break a 5 sin diferencia.</p><div class="toolbar"><button class="btn" data-act="copy-prog">Copiar programa para WhatsApp</button></div></div>';
 }
 function stCanchas(f, lc) {
   if (!isReady(f)) return notReady(f);
   var r = roundOf(f, lc), ms = roundMatches(lc, r), F = lc.F;
   var h = roundSel(f, lc, r);
   h += '<div class="sec-row"><h3 class="sec">Ronda ' + r + ' <span class="sec-t n">' + rTime(f, r) + ' · ' + roundName(r, lc.F) + '</span></h3><button class="btn sm" data-act="copy-round">Copiar ronda para WhatsApp</button></div>';
-  if (r > grOf(F) && !lc.seeds) h += '<p class="note">Los cruces ' + (F.kind === 'pos' ? 'de la final' : 'de copa') + ' se completan solos al terminar la fase de grupos (' + plural(lc.gTotal - lc.done, 'partido pendiente', 'partidos pendientes') + '). Por ahora ves qué cancha usa cada llave.</p>';
-  h += '<div class="courts' + (F.courts === 8 ? ' c8' : '') + '">' + ms.map(function (m) { return courtCard(f, lc, m); }).join('') + '</div>';
+  if (F.kind === 'ext') { if (r > grOf(F) && ms.some(function (m) { return !m.ready; })) h += '<p class="note">Los cruces que faltan se completan solos: las copas de cada grupo al terminar su fase de zonas, y la gran final al terminar la ronda 5 de los dos grupos. Por ahora ves qué cancha usa cada llave.</p>'; }
+  else if (r > grOf(F) && !lc.seeds) h += '<p class="note">Los cruces ' + (F.kind === 'pos' ? 'de la final' : 'de copa') + ' se completan solos al terminar la fase de grupos (' + plural(lc.gTotal - lc.done, 'partido pendiente', 'partidos pendientes') + '). Por ahora ves qué cancha usa cada llave.</p>';
+  h += '<div class="courts' + (F.courts >= 8 ? ' c8' : '') + '">' + ms.map(function (m) { return courtCard(f, lc, m); }).join('') + '</div>';
   h += whereTable(f, lc, r) + programCard(f, lc);
   return h;
 }
@@ -1861,13 +1943,14 @@ function stResultados(f, lc, edit) {
   var r = roundOf(f, lc), ms = roundMatches(lc, r), F = lc.F, dn = ms.filter(function (m) { return m.w; }).length;
   var h = roundSel(f, lc, r);
   h += '<div class="sec-row"><h3 class="sec">Ronda ' + r + ' <span class="sec-t n">' + rTime(f, r) + ' · ' + dn + '/' + ms.length + ' cargados</span></h3></div>';
-  if (r > grOf(F) && !lc.seeds) return h + empty('Faltan ' + plural(lc.gTotal - lc.done, 'partido de grupo', 'partidos de grupo'), (F.kind === 'pos' ? 'La final por puestos se arma sola' : 'Las semifinales de copa se arman solas') + ' cuando estén los ' + lc.gTotal + ' resultados de la fase de grupos.', '<div class="btns center"><button class="btn" data-act="rd" data-v="' + curRound(lc) + '">Ir a la ronda ' + curRound(lc) + '</button></div>');
+  if (F.kind === 'ext' && r > grOf(F) && !ms.some(function (m) { return m.ready; })) return h + empty(r === roundsOf(F) ? 'Todavía no se arma la gran final' : 'Todavía no se arman las copas', r === roundsOf(F) ? 'Se arma sola cuando terminen las finales y 3eros puestos de las copas de los dos grupos (ronda 5).' : 'Las copas de cada grupo se arman solas cuando ese grupo termine sus 18 partidos de zona.', '<div class="btns center"><button class="btn" data-act="rd" data-v="' + curRound(lc) + '">Ir a la ronda ' + curRound(lc) + '</button></div>');
+  if (F.kind !== 'ext' && r > grOf(F) && !lc.seeds) return h + empty('Faltan ' + plural(lc.gTotal - lc.done, 'partido de grupo', 'partidos de grupo'), (F.kind === 'pos' ? 'La final por puestos se arma sola' : 'Las semifinales de copa se arman solas') + ' cuando estén los ' + lc.gTotal + ' resultados de la fase de grupos.', '<div class="btns center"><button class="btn" data-act="rd" data-v="' + curRound(lc) + '">Ir a la ronda ' + curRound(lc) + '</button></div>');
   if (edit) h += '<p class="muted small">Ingresa los games de cada pareja. Si empatan, aparece el tie-break. Tablas, clasificación a copas y cruces se actualizan solos.</p>';
-  h += '<div class="matches' + (F.np === 16 ? ' m4' : '') + '">' + ms.map(function (m) { return matchCard(f, m, tagOf(m), edit); }).join('') + '</div>';
+  h += '<div class="matches' + (F.np >= 16 ? ' m4' : '') + '">' + ms.map(function (m) { return matchCard(f, m, tagOf(m), edit); }).join('') + '</div>';
   if (dn === ms.length) {
-    h += '<div class="toolbar">' + (r < 5 ? '<button class="btn primary" data-act="rd" data-v="' + (r + 1) + '">Ir a la ronda ' + (r + 1) + '</button>' : '') +
+    h += '<div class="toolbar">' + (r < roundsOf(F) ? '<button class="btn primary" data-act="rd" data-v="' + (r + 1) + '">Ir a la ronda ' + (r + 1) + '</button>' : '') +
       (r === grOf(F) ? '<button class="btn" data-act="sub" data-v="copas">' + (F.kind === 'pos' ? 'Ver cruces de la final' : 'Ver clasificación a copas') + '</button>' : r < grOf(F) ? '<button class="btn" data-act="sub" data-v="tablas">Ver tablas</button>' : '') +
-      (r === 5 && lc.complete ? '<button class="btn primary" data-act="sub" data-v="final">Ver clasificación final</button>' : '') + '</div>';
+      (r === roundsOf(F) && lc.complete ? '<button class="btn primary" data-act="sub" data-v="final">Ver clasificación final</button>' : '') + '</div>';
   }
   return h;
 }
@@ -1876,7 +1959,7 @@ function stResultados(f, lc, edit) {
 var WHY = { h2h: 'define el partido entre ellos (H2H)', gf: 'define games a favor', orden: 'siguen empatados y queda el orden de la tómbola' };
 function groupTable(f, lc, G) {
   var notes = lc.notes[G] || [], played = lc.gm.filter(function (m) { return m.g === G && m.w; }).length;
-  return '<div class="card pad" data-k="gt-' + G + '"><div class="gt-h"><h3 class="gh">Grupo ' + G + '</h3><span class="muted small n">' + (lc.gcount ? lc.gcount[G].played + '/' + lc.gcount[G].total : played + '/6') + ' partidos</span></div><table class="gt"><thead><tr><th>#</th><th>Pareja</th><th>PJ</th><th>PG</th><th>PP</th><th>GF</th><th>GC</th><th>DG</th><th>H2H</th></tr></thead><tbody>' +
+  return '<div class="card pad" data-k="gt-' + G + '"><div class="gt-h"><h3 class="gh">' + zoneLabel(lc.F, G) + '</h3><span class="muted small n">' + (lc.gcount ? lc.gcount[G].played + '/' + lc.gcount[G].total : played + '/6') + ' partidos</span></div><table class="gt"><thead><tr><th>#</th><th>Pareja</th><th>PJ</th><th>PG</th><th>PP</th><th>GF</th><th>GC</th><th>DG</th><th>H2H</th></tr></thead><tbody>' +
     lc.tables[G].map(function (r) {
       return '<tr><td class="n">' + r.pos + '</td><td class="gt-p">' + pairCell(f, r.pi) + '</td><td class="n">' + r.pj + '</td><td class="n"><b>' + r.pg + '</b></td><td class="n">' + r.pp + '</td><td class="n">' + r.gf + '</td><td class="n">' + r.gc + '</td><td class="n">' + signed(r.dg) + '</td><td class="n">' + r.h2h + '</td></tr>';
     }).join('') + '</tbody></table>' +
@@ -1892,7 +1975,7 @@ function stTablas(f, lc) {
 /* 6 · Copas */
 var TIER = ['Primeros de grupo', 'Segundos de grupo', 'Terceros de grupo', 'Cuartos de grupo'];
 function tierCard(f, lc, k) {
-  return '<div class="card tier" data-k="ti-' + k + '"><h4 class="gh">' + TIER[k] + '</h4><table class="gt tt"><thead><tr><th>#</th><th>Pareja</th><th>PG</th><th>DG</th><th>GF</th><th>GC</th><th>Va a</th></tr></thead><tbody>' +
+  return '<div class="card tier" data-k="ti-' + (lc.F.half || '') + k + '"><h4 class="gh">' + (lc.F.half ? TIER[k].replace('grupo', 'zona') : TIER[k]) + '</h4><table class="gt tt"><thead><tr><th>#</th><th>Pareja</th><th>PG</th><th>DG</th><th>GF</th><th>GC</th><th>Va a</th></tr></thead><tbody>' +
     lc.tiers[k].map(function (r, i) {
       var a = lc.assign[r.pi];
       return '<tr><td class="n">' + (i + 1) + '</td><td class="gt-p">' + pairCell(f, r.pi) + '</td><td class="n"><b>' + r.pg + '</b></td><td class="n">' + signed(r.dg) + '</td><td class="n">' + r.gf + '</td><td class="n">' + r.gc + '</td><td class="tt-c">' + copaChip(a.copa) + '<span class="n">' + a.seed + '</span></td></tr>';
@@ -1908,8 +1991,8 @@ function bm(f, lc, m) {
 }
 function bracket(f, lc, C, ci) {
   var ms = lc.po.filter(function (m) { return m.c === C; }), fi = ms[2];
-  var champ = fi.w ? '<p class="br-champ"><span class="lab">Campeón ' + COPA_NAME[C] + '</span> ' + esc(pairText(f, fi.w === 'a' ? fi.pa : fi.pb)) + '</p>' : '';
-  return '<section class="card pad brk" data-k="br-' + C + '"><h3 class="copa-h">' + copaChip(C) + ' Puestos ' + (ci * 4 + 1) + '° a ' + (ci * 4 + 4) + '°</h3>' +
+  var champ = fi.w ? '<p class="br-champ"><span class="lab">Campeón ' + COPA_NAME[C] + (lc.F.half ? ' del Grupo ' + lc.F.half : '') + '</span> ' + esc(pairText(f, fi.w === 'a' ? fi.pa : fi.pb)) + '</p>' : '';
+  return '<section class="card pad brk" data-k="br-' + (lc.F.half || '') + C + '"><h3 class="copa-h">' + copaChip(C) + (lc.F.half ? ' Grupo ' + lc.F.half + ' ·' : '') + ' Puestos ' + (ci * 4 + 1) + '° a ' + (ci * 4 + 4) + '°</h3>' +
     '<div class="br"><div class="br-semis">' + bm(f, lc, ms[0]) + bm(f, lc, ms[1]) + '</div><div class="br-link" aria-hidden="true"></div><div class="br-fin">' + bm(f, lc, ms[2]) + '</div><div class="br-third">' + bm(f, lc, ms[3]) + '</div></div>' + champ + '</section>';
 }
 function stCruces(f, lc) {
@@ -1930,21 +2013,55 @@ function stCruces(f, lc) {
   if (canEdit && f.status !== 'cerrada' && !lc.complete) h += '<div class="toolbar"><button class="btn primary" data-act="rd-go" data-v="' + curRound(lc) + '">Cargar resultados de la ronda ' + curRound(lc) + '</button></div>';
   return h;
 }
+/* Open Extra Extendido: las copas de cada grupo y la gran final */
+function stExt(f, lc) {
+  var h = '<p class="muted small">Cada grupo juega su propia jornada Open. En la ronda 4 se juegan los cuartos de final (semis de cada copa) y en la ronda 5 las semifinales (final y 3er puesto de cada copa). Así cada grupo queda ordenado del 1° al 12°, y en la ronda 6 se juega la gran final por puestos.</p>';
+  if (anySeeds(lc)) h += '<div class="toolbar"><button class="btn sm" data-act="copy-cruces">Copiar cruces para WhatsApp</button></div>';
+  lc.halves.forEach(function (hv) {
+    h += '<h2 class="half-h" data-k="hh-' + hv.H + '">Grupo ' + hv.H + ' <span class="muted small">canchas ' + (hv.H === 'A' ? '1 a 6' : '7 a 12') + '</span></h2>' + copasBody(f, hv, true);
+  });
+  h += granFinal(f, lc);
+  if (canEdit && f.status !== 'cerrada' && !lc.complete) h += '<div class="toolbar"><button class="btn primary" data-act="rd-go" data-v="' + curRound(lc) + '">Cargar resultados de la ronda ' + curRound(lc) + '</button></div>';
+  return h;
+}
+function granFinal(f, lc) {
+  var A = lc.halves[0], B = lc.halves[1], n = lc.F.half, ready = A.complete && B.complete, ms = lc.po.filter(function (m) { return m.gran; });
+  var h = '<h2 class="half-h" data-k="hh-P">Gran final <span class="muted small">ronda 6 · ' + rStart(f, roundsOf(lc.F)) + '</span></h2>';
+  h += '<p class="muted small">1° A vs 1° B define el 1° y 2° de la fecha, 2° A vs 2° B el 3° y 4°, y así hasta 12° A vs 12° B, que define el 23° y 24°. ' + (ready ? '' : 'Los cruces quedan firmes cuando terminen las copas de los dos grupos.') + '</p>';
+  if (!ready) {
+    return h + '<div class="card"><div class="scroll-x"><table class="st"><thead><tr><th>Cruce</th><th>Grupo A</th><th>Grupo B</th><th class="r">Puestos</th></tr></thead><tbody>' + range(0, n - 1).map(function (k) {
+      var pa = A.places[k], pb = B.places[k], cell = function (pi) { return pi != null ? pairCell(f, pi) : '<span class="muted">Por definir</span>'; };
+      return '<tr><td class="n"><b>' + (k + 1) + '° vs ' + (k + 1) + '°</b></td><td class="gt-p">' + cell(pa) + '</td><td class="gt-p">' + cell(pb) + '</td><td class="r n">' + (2 * k + 1) + '° y ' + (2 * k + 2) + '°</td></tr>';
+    }).join('') + '</tbody></table></div></div>';
+  }
+  var seedLc = { origin: {} };
+  A.places.forEach(function (pi, k) { seedLc.origin[pi] = { seed: k + 1 }; });
+  B.places.forEach(function (pi, k) { seedLc.origin[pi] = { seed: k + 1 }; });
+  return h + '<div class="copas">' + ms.map(function (m) {
+    return '<section class="card pad brk" data-k="br-' + m.id + '"><h3 class="copa-h">Puestos ' + (2 * m.ci + 1) + '° y ' + (2 * m.ci + 2) + '°</h3>' + bm(f, seedLc, m) +
+      (m.w ? '<p class="br-champ"><span class="lab">' + (m.ci ? (2 * m.ci + 1) + '° puesto' : 'Campeones') + '</span> ' + esc(pairText(f, m.w === 'a' ? m.pa : m.pb)) + '</p>' : '') + '</section>';
+  }).join('') + '</div>';
+}
 function stCopas(f, lc) {
   if (!isReady(f)) return notReady(f);
   if (lc.F.kind === 'pos') return stCruces(f, lc);
+  if (lc.F.kind === 'ext') return stExt(f, lc);
+  var h = copasBody(f, lc, false);
+  if (lc.seeds && canEdit && f.status !== 'cerrada' && !lc.complete) h += '<div class="toolbar"><button class="btn primary" data-act="rd-go" data-v="' + curRound(lc) + '">Cargar resultados de la ronda ' + curRound(lc) + '</button></div>';
+  return h;
+}
+function copasBody(f, lc, ext) {
   var F = lc.F, left = lc.gTotal - lc.done;
-  var h = '<div class="sec-row"><h3 class="sec">Clasificación a copas</h3>' + (lc.seeds ? '<span class="pill p-cerrada">Definitiva</span>' : '<span class="pill">Provisoria · ' + plural(left, 'partido pendiente', 'partidos pendientes') + '</span>') + '</div>';
+  var h = '<div class="sec-row"><h3 class="sec">Clasificación a copas' + (ext ? ' · Grupo ' + F.half : '') + '</h3>' + (lc.seeds ? '<span class="pill p-cerrada">Definitiva</span>' : '<span class="pill">Provisoria · ' + plural(left, 'partido pendiente', 'partidos pendientes') + '</span>') + '</div>';
   h += '<p class="muted small">' + (F.seed === 'cross'
     ? 'ORO: el 1° y el 2° de cada grupo. PLATA: el 3° y el 4° de cada grupo. Semis cruzadas: en ORO, 1° A vs 2° B y 1° B vs 2° A; en PLATA, 3° A vs 4° B y 3° B vs 4° A.</p>'
     : (F.seed === 'mix'
     ? 'ORO: los 3 primeros y el mejor 2°. PLATA: los otros dos 2° y los 2 mejores 3°. CACA: el peor 3° y los tres 4°. Para comparar parejas de distintos grupos: partidos ganados, diferencia de games y menos games en contra.'
     : 'ORO: los 1° de cada grupo. PLATA: los 2°. CARTÓN: los 3°. CACA: los 4°. Dentro de cada copa se siembra por partidos ganados, diferencia de games y games a favor.') + ' El número junto a la copa es la siembra: semis 1 vs 4 y 2 vs 3.</p>');
   h += '<div class="tiers">' + [0, 1, 2, 3].map(function (k) { return tierCard(f, lc, k); }).join('') + '</div>';
-  h += '<div class="sec-row"><h3 class="sec">Semifinales y finales</h3>' + (lc.seeds ? '<button class="btn sm" data-act="copy-cruces">Copiar cruces para WhatsApp</button>' : '') + '</div>';
-  if (!lc.seeds) return h + empty('Los cuadros se arman al terminar los grupos', 'Faltan ' + plural(left, 'partido', 'partidos') + ' de grupo. Con el último resultado se completan las semifinales de cada copa.');
+  h += '<div class="sec-row"><h3 class="sec">' + (ext ? 'Copas del Grupo ' + F.half + ' · rondas 4 y 5' : 'Semifinales y finales') + '</h3>' + (lc.seeds && !ext ? '<button class="btn sm" data-act="copy-cruces">Copiar cruces para WhatsApp</button>' : '') + '</div>';
+  if (!lc.seeds) return h + empty('Los cuadros se arman al terminar los grupos', 'Faltan ' + plural(left, 'partido', 'partidos') + (ext ? ' de zona en el Grupo ' + F.half + '.' : ' de grupo.') + ' Con el último resultado se completan las semifinales de cada copa.');
   h += F.copas.map(function (C, ci) { return bracket(f, lc, C, ci); }).join('');
-  if (canEdit && f.status !== 'cerrada' && !lc.complete) h += '<div class="toolbar"><button class="btn primary" data-act="rd-go" data-v="' + curRound(lc) + '">Cargar resultados de la ronda ' + curRound(lc) + '</button></div>';
   return h;
 }
 
@@ -1985,12 +2102,13 @@ function stFinal(f, lc) {
   if (!isReady(f)) return notReady(f);
   if (!lc.complete) {
     var left = (lc.gTotal - lc.done) + (lc.poTotal - lc.poDone), part = results(f, work, lc);
-    return empty('Faltan ' + plural(left, 'partido', 'partidos'), 'La clasificación del 1° al ' + F.np + '° se completa cuando ' + (F.kind === 'pos' ? 'terminen los ' + F.gs + ' partidos de la final por puestos.' : 'terminen las finales y los 3eros puestos de todas las copas.')) +
+    return empty('Faltan ' + plural(left, 'partido', 'partidos'), 'La clasificación del 1° al ' + F.np + '° se completa cuando ' + (F.kind === 'ext' ? 'termine la gran final (ronda 6).' : F.kind === 'pos' ? 'terminen los ' + F.gs + ' partidos de la final por puestos.' : 'terminen las finales y los 3eros puestos de todas las copas.')) +
       (part.length ? '<h3 class="sec">Puestos ya definidos</h3>' + finalList(f, part, false) : '');
   }
   var rows = results(f, work, lc);
   var h = champion(f, lc) + '<p class="muted small">Puntos de la tabla ' + esc(f.cat) + ' para cada jugador. Cada set 6–0 ganado suma ' + S.bonus60 + ' y cada 0–6 perdido resta ' + S.bonus60 + ' (tope ' + signed(S.cap * S.bonus60) + ' / ' + signed(-S.cap * S.bonus60) + '). Usa el ajuste para atrasos u otras sanciones.</p>';
   h += finalList(f, rows, canEdit);
+  if (canEdit) h += tableWarn(f.cat, F.np);
   if (canEdit) h += '<div class="toolbar">' + confirmBtn('close-' + f.n, 'Cerrar fecha y sumar al ranking', 'f-close', 'Se suman ' + rows.length + ' jugadores al ranking. Si hay que corregir algo, puedes reabrirla.', 'primary', 'Sí, cerrar y sumar') + '<button class="btn" data-act="copy-res">Copiar resultados para WhatsApp</button></div>';
   return h;
 }
@@ -2217,12 +2335,12 @@ function vStats(f, lc) {
       var pl = lc.places.indexOf(s.pi);
       return '<tr><td class="n"><b>' + (pl >= 0 ? (pl + 1) + '°' : '–') + '</b></td><td class="gt-p">' + pairCell(f, s.pi) + '</td><td class="r n">' + s.pj + '</td><td class="r n">' + s.pg + '</td><td class="r n">' + s.pp + '</td><td class="r n">' + pct(s.pg, s.pj) + '</td><td class="r n">' + s.gf + '</td><td class="r n">' + s.gc + '</td><td class="r n">' + signed(s.gf - s.gc) + '</td><td class="r n">' + (s.w60 || s.l60 ? (s.w60 ? '<span class="up">+' + s.w60 + '</span>' : '') + (s.w60 && s.l60 ? ' ' : '') + (s.l60 ? '<span class="down">−' + s.l60 + '</span>' : '') : '–') + '</td><td class="r n">' + s.close + '</td></tr>';
     }).join('') + '</tbody></table></div></div><p class="muted small">Incluye grupos y copas. 6–0: sets ganados (+) y perdidos (−) por 6–0. Ajust.: partidos definidos por 1 game o en tie-break.</p>';
-  h += '<h3 class="sec">Recorrido ronda a ronda</h3><div class="card"><div class="scroll-x"><table class="st rec"><thead><tr><th>Pareja</th>' + range(1, grOf(F)).map(function (r) { return '<th>R' + r + '</th>'; }).join('') + '<th class="r">Siembra</th>' + range(grOf(F) + 1, 5).map(function (r) { return '<th>R' + r + '</th>'; }).join('') + '<th class="r">Final</th><th class="r">Δ</th></tr></thead><tbody>' +
+  h += '<h3 class="sec">Recorrido ronda a ronda</h3><div class="card"><div class="scroll-x"><table class="st rec"><thead><tr><th>Pareja</th>' + range(1, grOf(F)).map(function (r) { return '<th>R' + r + '</th>'; }).join('') + '<th class="r">Siembra</th>' + range(grOf(F) + 1, roundsOf(F)).map(function (r) { return '<th>R' + r + '</th>'; }).join('') + '<th class="r">Final</th><th class="r">Δ</th></tr></thead><tbody>' +
     order.map(function (s) {
       var by = {}; s.ms.forEach(function (x) { by[x.r] = x; });
       var cell = function (r) { var x = by[r]; return '<td>' + (x ? '<span class="rc ' + (x.win ? 'w' : 'l') + '">' + (x.win ? 'G' : 'P') + ' ' + score(x.gf, x.gc) + '</span>' : '<span class="muted">–</span>') + '</td>'; };
       var o = lc.seeds ? lc.origin[s.pi] : null, pl = lc.places.indexOf(s.pi), d = o && pl >= 0 ? o.overall - (pl + 1) : null;
-      return '<tr><td class="gt-p">' + pairCell(f, s.pi) + '</td>' + range(1, grOf(F)).map(cell).join('') + '<td class="r n">' + (o ? o.overall + '°' : '–') + '</td>' + range(grOf(F) + 1, 5).map(cell).join('') + '<td class="r n"><b>' + (pl >= 0 ? (pl + 1) + '°' : '–') + '</b></td><td class="r n">' +
+      return '<tr><td class="gt-p">' + pairCell(f, s.pi) + '</td>' + range(1, grOf(F)).map(cell).join('') + '<td class="r n">' + (o ? o.overall + '°' : '–') + '</td>' + range(grOf(F) + 1, roundsOf(F)).map(cell).join('') + '<td class="r n"><b>' + (pl >= 0 ? (pl + 1) + '°' : '–') + '</b></td><td class="r n">' +
         (d == null ? '–' : d > 0 ? '<span class="up">▲' + d + '</span>' : d < 0 ? '<span class="down">▼' + (-d) + '</span>' : '=') + '</td></tr>';
     }).join('') + '</tbody></table></div></div><p class="muted small">G gana, P pierde, con el marcador de la pareja primero. Siembra: puesto con que entró a las copas según la fase de grupos. Δ compara la siembra con el puesto final.</p>';
   return h;
@@ -2324,8 +2442,8 @@ function rankText() {
 function programText(f) {
   var lc = compute(f), F = lc.F, lines = [headLine(f), cap(fLong(f.date)) + ' · ' + F.np + ' parejas · ' + F.courts + ' canchas', ''];
   F.groups.forEach(function (G, gi) {
-    lines.push('*Grupo ' + G + '*');
-    range(0, gsOf(f) - 1).forEach(function (si) { lines.push(G + (si + 1) + ' ' + pairText(f, gi * gsOf(f) + si)); });
+    lines.push('*' + zoneLabel(F, G) + '*');
+    range(0, gsOf(f) - 1).forEach(function (si) { lines.push(slotName(gi * gsOf(f) + si, f) + ' ' + pairText(f, gi * gsOf(f) + si)); });
     lines.push('');
   });
   range(1, grOf(F)).forEach(function (r) {
@@ -2333,7 +2451,8 @@ function programText(f) {
     roundMatches(lc, r).forEach(function (m) { lines.push('Cancha ' + m.court + ': ' + slotName(m.pa, f) + ' vs ' + slotName(m.pb, f)); });
     lines.push('');
   });
-  if (F.kind === 'pos') lines.push('*Ronda 5 · ' + rStart(f, 5) + '* Final por puestos: 1° A vs 1° B, 2° A vs 2° B … 5° A vs 5° B');
+  if (F.kind === 'ext') lines.push('*Ronda 4 · ' + rStart(f, 4) + '* Cuartos de final (semis de copa de cada grupo)', '*Ronda 5 · ' + rStart(f, 5) + '* Semifinales (finales y 3er puesto de copa)', '*Ronda 6 · ' + rStart(f, 6) + '* Gran final: 1° A vs 1° B, 2° A vs 2° B … 12° A vs 12° B');
+  else if (F.kind === 'pos') lines.push('*Ronda 5 · ' + rStart(f, 5) + '* Final por puestos: 1° A vs 1° B, 2° A vs 2° B … 5° A vs 5° B');
   else lines.push('*Ronda 4 · ' + rStart(f, 4) + '* Semifinales de copa', '*Ronda 5 · ' + rStart(f, 5) + '* Finales y 3er puesto');
   lines.push('', 'Partidos a 1 set de ' + slotOf(f) + ' min. Empate en games: tie-break a 5.');
   return lines.join('\n');
@@ -2348,6 +2467,18 @@ function roundText(f, r) {
 }
 function crucesText(f) {
   var lc = compute(f), lines = [headLine(f), 'Copas', ''];
+  if (lc.F.kind === 'ext') {
+    if (!anySeeds(lc)) return lines.concat(['Las copas se arman cuando terminen las zonas.']).join('\n');
+    range(4, roundsOf(lc.F)).forEach(function (r) {
+      lines.push('*Ronda ' + r + ' · ' + rStart(f, r) + ' · ' + roundName(r, lc.F) + '*');
+      roundMatches(lc, r).forEach(function (m) {
+        var who = m.ready ? pairText(f, m.pa) + ' vs ' + pairText(f, m.pb) : m.la + ' vs ' + m.lb;
+        lines.push('Cancha ' + m.court + ' · ' + tagOf(m) + ': ' + who + (m.w ? ' (' + score(m.s.a, m.s.b) + ')' : ''));
+      });
+      lines.push('');
+    });
+    return lines.join('\n').trim();
+  }
   if (!lc.seeds) return lines.concat([lc.F.kind === 'pos' ? 'La final por puestos se arma cuando terminen los grupos.' : 'Las copas se arman cuando terminen los grupos.']).join('\n');
   range(grOf(lc.F) + 1, 5).forEach(function (r) {
     lines.push('*Ronda ' + r + ' · ' + rStart(f, r) + ' · ' + (lc.F.kind === 'pos' ? 'Final por puestos' : r === 4 ? 'Semifinales' : 'Finales y 3er puesto') + '*');
