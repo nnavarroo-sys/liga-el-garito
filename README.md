@@ -88,6 +88,12 @@ Mientras tanto:
 - **Jugadores:** ven los resultados sin recargar, cada 30 segundos mientras hay una fecha en juego. El resto del tiempo, cada 5 minutos o al abrir la página.
 - **Dos organizadores a la vez:** si cada uno carga partidos distintos, se juntan los dos. Si cambian el mismo partido, queda el último que se guardó.
 
+## Clasificación al Master Finals
+
+La pestaña **Clasificación al Master Finals** suma las mejores 15 fechas de cada jugador, sin contar el Master Finals ni las fechas suspendidas. Mientras falte alguna fecha antes del Master Finals, la clasificación dice «Provisoria». Cuando se cierra la última (la Fecha 20), pasa a «Definitiva»: clasifican los 24 primeros y los que siguen quedan de reserva, en orden. Si hay un empate justo en el corte, la página lo marca y lo define el reglamento. Tocando un jugador se ven sus fechas y cuáles no cuentan. El botón **Copiar clasificados para WhatsApp** copia la lista con los clasificados y las 10 primeras reservas.
+
+La cantidad de fechas que cuentan (15) y de clasificados (24) se cambian en **Ajustes → Bonos, clasificación y horario**. La pestaña **Ranking** sigue sumando todas las fechas.
+
 ## La planilla
 
 - **Ranking** y **Resultados:** se actualizan solas al cerrar o reabrir una fecha. Sirven para mirar o copiar; si las editas, la página no cambia y se reescriben en el próximo cierre.

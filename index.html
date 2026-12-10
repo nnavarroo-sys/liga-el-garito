@@ -503,6 +503,7 @@ button.fin-nm:hover,.link.tl:hover{text-decoration:underline;text-underline-offs
 .fchip.st-suspendida.sel{opacity:1;background:var(--court);border-style:solid}
 .half-h{font:700 22px/1.15 var(--f-display);margin:26px 0 8px;padding-top:14px;border-top:2px solid var(--line);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .cn-row{flex:1 1 100%;min-width:0}.cn-row .fld input{width:100%;max-width:30rem;font-size:16px}.cn-row .fld.inline input{flex:1 1 auto}.cn-row .cn-h{margin:4px 0 0}
+.rk-row.qk{grid-template-columns:2.2rem minmax(0,1fr) auto 3.4rem}@media (min-width:720px){.rk-row.qk{grid-template-columns:2.6rem minmax(0,1fr) 3.6rem 5.4rem 8.6rem 4.4rem}}.rk-row.qk .r{text-align:right}.qst{justify-self:end;font:700 10.5px/1 var(--f-body);letter-spacing:.04em;text-transform:uppercase;padding:5px 8px;border-radius:999px;white-space:nowrap}.qst.q{background:var(--accent-soft);color:var(--accent)}.qst.r{background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}.qst.t{background:var(--warn-soft);color:var(--warn)}.rk-row.qres .nm{color:var(--muted)}.pf.pf-out{opacity:.6}.pf.pf-out .n{text-decoration:line-through}.pf i{font-style:normal}.qsum .val{overflow-wrap:normal}@media (max-width:560px){.qsum .val{font-size:15px}.qsum .sum{padding:9px 10px}}
 </style>
 </head>
 <body>
@@ -918,6 +919,44 @@ function computeRanking(d, beforeN) {
   arr.sort(function (a, b) { return b.total - a.total || String(names.get(a.pid) || '').localeCompare(String(names.get(b.pid) || ''), 'es'); });
   arr.forEach(function (e, i) { e.pos = (i > 0 && arr[i - 1].total === e.total) ? arr[i - 1].pos : i + 1; });
   return arr;
+}
+
+/* Clasificación al Master Finals: suma de las mejores N fechas (settings.best, 15) de cada jugador,
+   contando solo las fechas cerradas antes del Master Finals (las suspendidas no cuentan). Clasifican los settings.qualify primeros. */
+function computeQualify(d) {
+  var S = d.settings || {}, BEST = S.best || 15, Q = S.qualify || 24;
+  var names = new Map(d.players.map(function (p) { return [p.id, p.name]; }));
+  var fs = d.fechas.slice().sort(function (a, b) { return a.n - b.n; });
+  var mf = fs.find(function (f) { return f.cat === 'Master Finals'; }) || null;
+  var reg = fs.filter(function (f) { return !f.suspendida && f.cat !== 'Master Finals' && (!mf || f.n < mf.n); });
+  var closed = reg.filter(function (f) { return f.status === 'cerrada' && f.results; });
+  var pend = reg.filter(function (f) { return f.status !== 'cerrada'; });
+  var rows = new Map();
+  closed.forEach(function (f) {
+    f.results.forEach(function (r) {
+      if (!r.p) return;
+      var e = rows.get(r.p);
+      if (!e) { e = { pid: r.p, fs: [], per: {} }; rows.set(r.p, e); }
+      if (e.per[f.n]) return;
+      var x = { n: f.n, pl: r.pl, pts: (r.b || 0) + (r.a || 0), a: r.a || 0 };
+      e.per[f.n] = x; e.fs.push(x);
+    });
+  });
+  var R = Array.from(rows.values());
+  R.forEach(function (e) {
+    var srt = e.fs.slice().sort(function (a, b) { return b.pts - a.pts || a.n - b.n; });
+    e.nf = srt.length; e.out = {};
+    e.total = srt.slice(0, BEST).reduce(function (t, x) { return t + x.pts; }, 0);
+    e.dropped = srt.slice(BEST).reduce(function (t, x) { e.out[x.n] = true; return t + x.pts; }, 0);
+  });
+  R.sort(function (a, b) { return b.total - a.total || String(names.get(a.pid) || '').localeCompare(String(names.get(b.pid) || ''), 'es'); });
+  R.forEach(function (e, i) { e.pos = (i > 0 && R[i - 1].total === e.total) ? R[i - 1].pos : i + 1; });
+  var cutTotal = R.length >= Q ? R[Q - 1].total : null, tie = R.length > Q && R[Q].total === cutTotal;
+  R.forEach(function (e, i) {
+    e.st = !tie ? (i < Q ? 'q' : 'r') : (e.total > cutTotal ? 'q' : e.total === cutTotal ? 't' : 'r');
+    if (e.st === 'r') e.res = i + 1 - Q;
+  });
+  return { R: R, Q: Q, BEST: BEST, mf: mf, reg: reg, closed: closed, pend: pend, final: !pend.length, tie: tie, cutTotal: cutTotal };
 }
 
 /* Season match statistics over every fecha played match by match */
@@ -1658,7 +1697,7 @@ function winnersOf(f) { return (f.results || []).filter(function (r) { return r.
 /* ---------- shell ---------- */
 function view() {
   RK = rankInfo();
-  var body = ui.tab === 'fechas' ? vFechas() : ui.tab === 'jugadores' ? vPlayers() : ui.tab === 'stats' ? vStatsTab() : (ui.tab === 'ajustes' && canEdit) ? vSettings() : vRanking();
+  var body = ui.tab === 'clasif' ? vClasif() : ui.tab === 'fechas' ? vFechas() : ui.tab === 'jugadores' ? vPlayers() : ui.tab === 'stats' ? vStatsTab() : (ui.tab === 'ajustes' && canEdit) ? vSettings() : vRanking();
   var dirty = canEdit && isDirty();
   return header() + tabs() + '<main class="wrap main">' + notices() + body + '</main>' +
     '<datalist id="motivos"><option value="Atraso"><option value="Sanción"><option value="Corrección"><option value="No se presentó"></datalist>' +
@@ -1680,7 +1719,7 @@ function header() {
 }
 
 function tabs() {
-  var t = [['ranking', 'Ranking'], ['fechas', 'Fechas'], ['jugadores', 'Jugadores'], ['stats', 'Estadísticas']];
+  var t = [['ranking', 'Ranking'], ['clasif', 'Clasificación al Master Finals'], ['fechas', 'Fechas'], ['jugadores', 'Jugadores'], ['stats', 'Estadísticas']];
   if (canEdit) t.push(['ajustes', 'Ajustes']);
   return '<nav class="tabs" aria-label="Secciones"><div class="wrap tabs-in">' + t.map(function (x) {
     return '<button class="tab' + (ui.tab === x[0] ? ' on' : '') + '" data-act="tab" data-v="' + x[0] + '" aria-current="' + (ui.tab === x[0] ? 'page' : 'false') + '">' + x[1] + '</button>';
@@ -1717,7 +1756,7 @@ function vRanking() {
   h += '<div class="rk"><div class="rk-row rk-head"><span>Pos</span><span><span class="sr">Movimiento</span></span><span>Jugador</span><span class="c-wide">Prom.</span><span class="c-wide">Mejor</span><span class="c-wide">Podios</span><span class="r">Fechas</span><span class="r">Pts</span></div>';
   var cutShown = false;
   rows.forEach(function (e) {
-    if (!q && !cutShown && e.pos > Q) { h += '<div class="cut" data-k="cut">Corte Master Final · clasifican los ' + Q + ' primeros</div>'; cutShown = true; }
+    if (!q && !cutShown && e.pos > Q) { h += '<div class="cut" data-k="cut">Top ' + Q + ' · la clasificación al Master Finals (mejores ' + (work.settings.best || 15) + ' fechas) está en su pestaña</div>'; cutShown = true; }
     var open = !!ui.open[e.pid];
     h += '<button class="rk-row' + (e.pos === 1 ? ' first' : '') + '" data-k="r-' + e.pid + '" data-act="rk-open" data-v="' + e.pid + '" aria-expanded="' + open + '">' +
       '<span class="pos n">' + e.pos + '</span>' + mov(e) + '<span class="nm">' + esc(nm(e.pid)) + sideChip(e.pid) + '</span>' +
@@ -1734,6 +1773,71 @@ function vRanking() {
   if (!rows.length) h += '<div class="rk-row"><span></span><span></span><span class="muted">Nadie coincide con “' + esc(ui.q) + '”.</span></div>';
   h += '</div><p class="muted small">Los empates en puntos comparten puesto. ▲▼ compara con el ranking antes de la Fecha ' + last.n + '. Toca una fecha para ver su torneo.</p>';
   return h;
+}
+
+/* ---------- clasificación al Master Finals ---------- */
+function qualWhen(C) {
+  var last = C.reg[C.reg.length - 1];
+  if (C.final) return last ? 'Con el resultado de la Fecha ' + last.n : '';
+  return 'Falta ' + C.pend.map(function (f) { return 'la F' + f.n + ' (' + fShort(f.date) + ')'; }).join(' y ');
+}
+function qualChip(e, C) {
+  if (e.st === 'q') return '<span class="qst q">' + (C.final ? 'Clasificado' : 'Clasificando') + '</span>';
+  if (e.st === 't') return '<span class="qst t">Empate en el corte</span>';
+  return '<span class="qst r">Reserva ' + e.res + '</span>';
+}
+function vClasif() {
+  var C = computeQualify(work), R = C.R, Q = C.Q;
+  if (!R.length) return empty('Todavía no hay fechas cerradas', 'Cuando se cierre la primera fecha, la clasificación aparece aquí.');
+  var first = C.reg[0], last = C.reg[C.reg.length - 1], cut = R[Math.min(Q, R.length) - 1];
+  var h = '<section class="summary qsum" aria-label="Resumen">' +
+    '<div class="sum"><span class="lab">Clasificación</span><span class="val">' + (C.final ? 'Definitiva' : 'Provisoria') + '</span><span class="sub">' + esc(qualWhen(C)) + '</span></div>' +
+    '<div class="sum"><span class="lab">Corte · ' + Q + '° lugar</span><span class="val n">' + (cut ? cut.total + ' pts' : '—') + '</span><span class="sub">' + (cut ? esc(nm(cut.pid)) : '') + '</span></div>' +
+    '<div class="sum"><span class="lab">Cuentan</span><span class="val">Mejores ' + C.BEST + ' fechas</span><span class="sub">de ' + C.reg.length + ' fechas' + (C.mf ? ', sin el Master Finals' : '') + '</span></div></section>';
+  h += '<p class="muted small">Suma de las mejores ' + C.BEST + ' fechas de cada jugador' + (first && last ? ', de la F' + first.n + ' a la F' + last.n : '') + (C.mf ? ' (el Master Finals no cuenta)' : '') + '. ' +
+    (C.final ? 'Clasifican al Master Finals los ' + Q + ' primeros; los que siguen quedan de reserva, en orden.'
+      : 'Es provisoria: con el resultado de la Fecha ' + (last ? last.n : '') + ' quedan clasificados los ' + Q + ' primeros y los que siguen quedan de reserva, en orden.') + '</p>';
+  if (C.tie) h += '<div class="note warn"><span>Hay un empate en el corte: ' + R.filter(function (e) { return e.st === 't'; }).map(function (e) { return nm(e.pid); }).map(esc).join(', ') + ' tienen ' + C.cutTotal + ' pts y pelean los últimos lugares. Lo define el reglamento.</span></div>';
+  h += '<div class="toolbar"><input type="search" id="qk-q" data-f="ui:q" placeholder="Buscar jugador" value="' + esc(ui.q) + '" aria-label="Buscar jugador en la clasificación"><button class="btn" data-act="copy-qual">Copiar clasificados para WhatsApp</button></div>';
+  var q = norm(ui.q.trim());
+  var rows = R.filter(function (e) { return !q || norm(nm(e.pid)).indexOf(q) >= 0; });
+  h += '<div class="rk"><div class="rk-row qk rk-head"><span>Pos</span><span>Jugador</span><span class="c-wide">Fechas</span><span class="c-wide">No cuentan</span><span class="r">Estado</span><span class="r">Pts</span></div>';
+  var cutShown = false;
+  rows.forEach(function (e) {
+    if (!q && !cutShown && e.st !== 'q') { h += '<div class="cut" data-k="qcut">' + (e.st === 't' ? 'Empate en el corte · clasifican los ' + Q + ' primeros' : 'Clasifican los ' + Q + ' primeros · desde aquí, reservas') + '</div>'; cutShown = true; }
+    var k = 'q-' + e.pid, open = !!ui.open[k];
+    h += '<button class="rk-row qk' + (e.pos === 1 ? ' first' : '') + (e.st === 'q' ? '' : ' qres') + '" data-k="qr-' + e.pid + '" data-act="rk-open" data-v="' + k + '" aria-expanded="' + open + '">' +
+      '<span class="pos n">' + e.pos + '</span><span class="nm">' + esc(nm(e.pid)) + sideChip(e.pid) + '</span>' +
+      '<span class="c-wide n">' + e.nf + '</span><span class="c-wide n">' + (e.dropped ? '−' + e.dropped : '—') + '</span>' + qualChip(e, C) + '<span class="pts n">' + e.total + '</span></button>';
+    if (open) {
+      h += '<div class="rk-det" data-k="qd-' + e.pid + '">' + C.closed.map(function (f) {
+        var p = e.per[f.n];
+        if (!p) return '<span class="pf off"><b>F' + f.n + '</b> no jugó</span>';
+        return '<button class="pf' + (e.out[f.n] ? ' pf-out' : '') + '" data-act="gofecha" data-v="' + f.n + '"><b>F' + f.n + '</b> ' + p.pl + '° · <span class="n">' + p.pts + '</span>' + (e.out[f.n] ? ' <i>no cuenta</i>' : '') + '</button>';
+      }).join('') + '<button class="link" data-act="goplayer" data-v="' + e.pid + '">Ver ficha</button></div>';
+    }
+  });
+  if (!rows.length) h += '<div class="rk-row qk"><span></span><span class="muted">Nadie coincide con “' + esc(ui.q) + '”.</span></div>';
+  h += '</div><p class="muted small">Toca un jugador para ver qué fechas le cuentan. Si alguien jugó más de ' + C.BEST + ' fechas, sus peores resultados quedan fuera («No cuentan»). Los empates en puntos comparten puesto.</p>';
+  return h;
+}
+function qualPill(pid) {
+  var C = computeQualify(work), e = C.R.find(function (x) { return x.pid === pid; });
+  if (!e) return '';
+  if (e.st === 'q') return '<span class="pill p-q">' + (C.final ? 'Clasificado' : 'Clasificando') + ' al Master Finals</span>';
+  if (e.st === 't') return '<span class="pill">Empate en el corte del Master Finals</span>';
+  return e.res <= 10 ? '<span class="pill">Reserva ' + e.res + ' del Master Finals</span>' : '';
+}
+function qualText() {
+  var C = computeQualify(work), last = C.reg[C.reg.length - 1];
+  var lines = ['🎾 *' + work.league.name + ' · ' + work.league.season + '*', '*Clasificación al Master Finals* (mejores ' + C.BEST + ' fechas)',
+    C.final ? 'Definitiva, con el resultado de la Fecha ' + last.n : 'Provisoria: ' + qualWhen(C).replace(/^Falta/, 'falta'), '', '*Clasificados*'];
+  C.R.filter(function (e) { return e.st === 'q'; }).forEach(function (e) { lines.push(e.pos + '. ' + nm(e.pid) + ' · ' + e.total); });
+  var t = C.R.filter(function (e) { return e.st === 't'; });
+  if (t.length) { lines.push('', '*Empate en el corte* (' + C.cutTotal + ' pts)'); t.forEach(function (e) { lines.push(e.pos + '. ' + nm(e.pid)); }); }
+  var r = C.R.filter(function (e) { return e.st === 'r'; }).slice(0, 10);
+  if (r.length) { lines.push('', '*Reservas*'); r.forEach(function (e) { lines.push('R' + e.res + '. ' + nm(e.pid) + ' · ' + e.total); }); }
+  return lines.join('\n');
 }
 
 /* ---------- fechas ---------- */
@@ -2241,7 +2345,7 @@ function vPlayer(pid) {
   var ms = season().players[pid];
   var sideTxt = { DR: 'Drive', RV: 'Revés', AM: 'Ambos lados' }[p.side] || '';
   var h = '<button class="link" data-act="pback">← Todos los jugadores</button>';
-  h += '<div class="ph"><div><h2>' + esc(p.name) + '</h2><p class="muted">' + (e ? e.pos + '° del ranking · ' + e.total + ' pts' : 'Todavía sin fechas jugadas') + (sideTxt ? ' · ' + sideTxt : '') + '</p></div>' + (e && e.pos <= Q ? '<span class="pill p-q">Clasificando al Master Final</span>' : '') + '</div>';
+  h += '<div class="ph"><div><h2>' + esc(p.name) + '</h2><p class="muted">' + (e ? e.pos + '° del ranking · ' + e.total + ' pts' : 'Todavía sin fechas jugadas') + (sideTxt ? ' · ' + sideTxt : '') + '</p></div>' + qualPill(pid) + '</div>';
   if (e) {
     h += '<div class="stats">' + [[e.nf, e.nf === 1 ? 'fecha jugada' : 'fechas jugadas'], [e.wins, e.wins === 1 ? 'fecha ganada' : 'fechas ganadas'], [e.pods, 'podios (1° a 3°)'], [e.best + '°', 'mejor puesto'], [(e.sumPl / e.nf).toFixed(1).replace('.', ',') + '°', 'puesto promedio'], [Math.round(e.total / e.nf), 'pts por fecha']]
       .map(function (s) { return '<div class="stat"><b class="n">' + s[0] + '</b><span>' + s[1] + '</span></div>'; }).join('') + '</div>';
@@ -2410,6 +2514,7 @@ function vSettings() {
     '<label class="fld"><span>Puntos por set 6–0</span><input type="number" inputmode="numeric" id="s-b60" data-f="setn" data-k="settings.bonus60" value="' + S.bonus60 + '"></label>' +
     '<label class="fld"><span>Tope de sets 6–0 por fecha</span><input type="number" inputmode="numeric" id="s-cap" data-f="setn" data-k="settings.cap" value="' + S.cap + '"></label>' +
     '<label class="fld"><span>Clasifican al Master Final</span><input type="number" inputmode="numeric" id="s-q" data-f="setn" data-k="settings.qualify" value="' + S.qualify + '"></label>' +
+    '<label class="fld"><span>Fechas que cuentan para clasificar (mejores)</span><input type="number" inputmode="numeric" id="s-best" data-f="setn" data-k="settings.best" value="' + (S.best || 15) + '"></label>' +
     '<label class="fld"><span>Hora de inicio habitual</span><input type="time" id="s-start" data-f="set" data-k="settings.start" value="' + esc(S.start) + '"></label>' +
     '<label class="fld"><span>Minutos por ronda</span><input type="number" inputmode="numeric" id="s-slot" data-f="setn" data-k="settings.slot" value="' + S.slot + '"></label></div>' +
     '<p class="muted small">Cada set ganado 6–0 suma y cada set perdido 0–6 resta, en grupos y copas. Con ' + S.bonus60 + ' pts y tope ' + S.cap + ', el ajuste va de ' + signed(-S.cap * S.bonus60) + ' a ' + signed(S.cap * S.bonus60) + ' por fecha. La hora y los minutos se usan al armar cada torneo.</p></div>';
@@ -2492,7 +2597,7 @@ function rankText() {
   var R = RK.R, last = RK.last, Q = work.settings.qualify, med = ['🥇', '🥈', '🥉'];
   var lines = ['🎾 *' + work.league.name + ' · ' + work.league.season + '*', 'Ranking tras la Fecha ' + last.n + ' (' + dd(last.date) + ')', ''];
   R.filter(function (e) { return e.pos <= Q; }).forEach(function (e) { lines.push((e.pos <= 3 ? med[e.pos - 1] + ' ' : '') + e.pos + '. ' + nm(e.pid) + ' · ' + e.total); });
-  lines.push('', '— Corte Master Final: Top ' + Q + ' —');
+  lines.push('', '— Top ' + Q + ' del ranking —');
   return lines.join('\n');
 }
 function programText(f) {
@@ -2637,6 +2742,7 @@ function act(a, el) {
     case 'dl-web': downloadWeb(); return;
     case 'discard': work = JSON.parse(SAVED_STR); ui.confirm = null; try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} toast('Cambios descartados.'); return;
     case 'copy-rank': copy(rankText()); return;
+    case 'copy-qual': copy(qualText()); return;
     case 'copy-json': copy(JSON.stringify(work, null, 1), 'Copiado. Guárdalo como respaldo.'); return;
     case 'copy-close': ui.copyText = null; break;
     case 'copy-prog': copy(programText(f)); return;
