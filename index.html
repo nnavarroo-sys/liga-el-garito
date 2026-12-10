@@ -1779,7 +1779,8 @@ function vRanking() {
 function qualWhen(C) {
   var last = C.reg[C.reg.length - 1];
   if (C.final) return last ? 'Con el resultado de la Fecha ' + last.n : '';
-  return 'Falta ' + C.pend.map(function (f) { return 'la F' + f.n + ' (' + fShort(f.date) + ')'; }).join(' y ');
+  if (C.pend.length > 2) return 'Faltan ' + C.pend.length + ' fechas, hasta la F' + last.n;
+  return (C.pend.length > 1 ? 'Faltan ' : 'Falta ') + C.pend.map(function (f) { return 'la F' + f.n + ' (' + fShort(f.date) + ')'; }).join(' y ');
 }
 function qualChip(e, C) {
   if (e.st === 'q') return '<span class="qst q">' + (C.final ? 'Clasificado' : 'Clasificando') + '</span>';
@@ -1831,7 +1832,7 @@ function qualPill(pid) {
 function qualText() {
   var C = computeQualify(work), last = C.reg[C.reg.length - 1];
   var lines = ['🎾 *' + work.league.name + ' · ' + work.league.season + '*', '*Clasificación al Master Finals* (mejores ' + C.BEST + ' fechas)',
-    C.final ? 'Definitiva, con el resultado de la Fecha ' + last.n : 'Provisoria: ' + qualWhen(C).replace(/^Falta/, 'falta'), '', '*Clasificados*'];
+    C.final ? 'Definitiva, con el resultado de la Fecha ' + last.n : 'Provisoria: ' + qualWhen(C).replace(/^F/, 'f'), '', '*Clasificados*'];
   C.R.filter(function (e) { return e.st === 'q'; }).forEach(function (e) { lines.push(e.pos + '. ' + nm(e.pid) + ' · ' + e.total); });
   var t = C.R.filter(function (e) { return e.st === 't'; });
   if (t.length) { lines.push('', '*Empate en el corte* (' + C.cutTotal + ' pts)'); t.forEach(function (e) { lines.push(e.pos + '. ' + nm(e.pid)); }); }
