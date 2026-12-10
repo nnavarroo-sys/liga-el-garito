@@ -1596,6 +1596,8 @@ function startGas() {
   if (pin) { canEdit = true; verifyPin(); }
   render();
   pull(true);
+  /* Si Google tarda, se avisa que lo que se ve es la copia antigua que trae la página. */
+  setTimeout(function () { if (!srv.ok) { srv.slow = true; render(); } }, 4000);
   setInterval(pollTick, 10000);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden || Date.now() - srv.at < 20000) return;
@@ -1726,8 +1728,17 @@ function tabs() {
   }).join('') + '</div></nav>';
 }
 
+function staleNote() {
+  if (!GAS || srv.ok || !(srv.slow || (srv.loaded && srv.err))) return '';
+  var cl = closedF(work), last = cl[cl.length - 1];
+  var copy = 'una copia antigua que trae la página' + (last ? ' (con resultados solo hasta la F' + last.n + ')' : '') + ', no los datos actuales';
+  var edit = canEdit ? ' No hagas cambios hasta que carguen los datos.' : '';
+  var btn = '<button class="btn sm" data-act="reload">Recargar</button>';
+  if (srv.loaded && srv.err) return '<div class="note warn" data-k="stale"><span><b>No se pudo conectar con Google.</b> Lo que ves es ' + copy + '. No se perdió nada: revisa la conexión y recarga.' + edit + '</span>' + btn + '</div>';
+  return '<div class="note warn" data-k="stale"><span><b>Cargando los datos de la liga desde Google…</b> Mientras tanto ves ' + copy + '.' + edit + '</span>' + btn + '</div>';
+}
 function notices() {
-  var h = '';
+  var h = staleNote();
   if (ui.oldDraft && canEdit) h += '<div class="note warn"><span>Tienes cambios sin guardar hechos sobre una versión anterior de la página.</span><button class="btn sm" data-act="draft-restore">Recuperarlos</button><button class="btn sm ghost" data-act="draft-drop">Descartarlos</button></div>';
   if (ui.notice) h += '<div class="note"><span>' + esc(ui.notice) + '</span><button class="link" data-act="notice-x">Entendido</button></div>';
   return h;
@@ -2729,6 +2740,7 @@ function act(a, el) {
     case 'ask': ui.confirm = v; break;
     case 'cancel': ui.confirm = null; break;
     case 'notice-x': ui.notice = ''; break;
+    case 'reload': location.reload(); return;
     case 'draft-restore': try { work = normalize(JSON.parse(ui.oldDraft.data)); } catch (e) {} ui.oldDraft = null; saveDraft(); break;
     case 'draft-drop': ui.oldDraft = null; try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} break;
     case 'save': if (GAS) flushSave(); else save(); return;
